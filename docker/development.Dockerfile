@@ -13,7 +13,9 @@ ARG USER_GID=1000
 ENV HOME=/home/${USERNAME} \
     EMBR_REPO=/home/${USERNAME}/EMBR-AutoBot \
     EMBR_PHYS_WS=/home/${USERNAME}/EMBR-AutoBot/embr_phys/ros2_ws \
-    ROS_HOME=/tmp/ros
+    ROS_HOME=/tmp/ros \
+    MUJOCO_GL=osmesa \
+    EMBR_SIM_HOST=0.0.0.0
 
 COPY scripts/environment/ubuntu-packages.txt /tmp/ubuntu-packages.txt
 RUN apt-get update \
@@ -40,6 +42,25 @@ RUN apt-get update \
     && cd ${EMBR_PHYS_WS} \
     && colcon build --symlink-install \
     && chown -R "${USER_UID}:${USER_GID}" ${EMBR_PHYS_WS}
+
+# Python 3.12 sits beside Humble's Python 3.10. ROS keeps /usr/bin/python3.
+COPY embr_autonomy/simulation/mujoco /tmp/embr-local-sim-src
+COPY docker/install-local-sim.sh /tmp/install-local-sim.sh
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends software-properties-common ca-certificates \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3.12 \
+        python3.12-venv \
+        python3.12-dev \
+        libgl1 \
+        libglib2.0-0 \
+        libosmesa6 \
+    && chmod +x /tmp/install-local-sim.sh \
+    && /tmp/install-local-sim.sh /usr/bin/python3.12 /tmp/embr-local-sim-src \
+    && rm -rf /tmp/embr-local-sim-src /var/lib/apt/lists/* \
+    && chown -R "${USER_UID}:${USER_GID}" /opt/embr-local-sim
 
 COPY docker/development-entrypoint.sh /development-entrypoint.sh
 RUN chmod +x /development-entrypoint.sh \

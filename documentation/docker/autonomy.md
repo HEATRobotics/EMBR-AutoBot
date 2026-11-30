@@ -82,3 +82,37 @@ to the regular `development` image. ROS dependencies are installed separately
 in `docker/autonomy.Dockerfile`.
 
 Run RL code with rlpy (for example `rlpy train.py, rlpy -m pip list`). `python3` and `ros2` use the system Python with ROS. The two can't share a process because of the numpy 1/2 split. Connecting RL to ROS will be decided in a follow-up.
+
+## MuJoCo viewer and PureThermal
+
+`embr-local-sim` is a third Python, `/opt/embr-local-sim`. It is not `rlpy`
+and it is not the ROS system Python. The autonomy container publishes host
+port **43148** to the viewer's port 43147, so it can run beside the
+development container, which uses host port 43147.
+
+```bash
+docker compose --profile autonomy -f compose.windows.yaml up -d autonomy
+docker compose --profile autonomy -f compose.windows.yaml exec autonomy embr-local-sim launch --lepton
+```
+
+On macOS, use `compose.macos.yaml`. Open `http://127.0.0.1:43148`.
+
+Pass the camera in only for that run. Compose V2 has no `--device` flag on
+`docker compose run`, so add [`compose.camera.yaml`](../../compose.camera.yaml)
+when the Docker engine can already see `/dev/videoN`. Without that file the
+viewer still starts and the thermal field stays synthetic.
+
+```bash
+export LEPTON_DEVICE=/dev/video0
+export VIDEO_GID=$(stat -c '%g' "$LEPTON_DEVICE")
+docker compose --profile autonomy -f compose.windows.yaml -f compose.camera.yaml up -d autonomy
+docker compose --profile autonomy -f compose.windows.yaml -f compose.camera.yaml exec autonomy embr-local-sim launch --lepton
+```
+
+`VIDEO_GID` is the numeric group that owns the node. On Windows, after
+`usbipd` attaches the camera to the Docker Desktop VM, read it with
+`docker run --rm --device /dev/video0 alpine stat -c '%g' /dev/video0`.
+macOS depends on Docker Desktop forwarding USB into its Linux VM. Do not
+attach this overlay to the development container at the same time. One camera
+can be open in one container. See
+`embr_autonomy/simulation/mujoco/docs/lepton.md`.

@@ -73,3 +73,41 @@ docker compose -f compose.macos.yaml down
 ```
 
 Use `compose.windows.yaml` instead of `compose.macos.yaml` on Windows.
+
+## MuJoCo viewer and PureThermal
+
+`embr-local-sim` is on `PATH` inside the development container. It uses
+`/opt/embr-local-sim`, not the ROS Python. The container listens on host port
+43147 and binds the page to `0.0.0.0`.
+
+```bash
+docker compose -f compose.windows.yaml up -d development
+docker compose -f compose.windows.yaml exec development embr-local-sim launch --lepton
+```
+
+On macOS, use `compose.macos.yaml`. Open `http://127.0.0.1:43147`.
+
+The PureThermal is not in the image. Compose V2 cannot take `--device` on
+`docker compose run`, so a live picture uses the optional
+[`compose.camera.yaml`](../../compose.camera.yaml) overlay. Without that
+file the viewer still starts and the thermal field stays synthetic. A
+container that is already running cannot gain the camera later.
+
+Linux, with the camera plugged in:
+
+```bash
+export LEPTON_DEVICE=/dev/video0
+export VIDEO_GID=$(stat -c '%g' "$LEPTON_DEVICE")
+docker compose -f compose.windows.yaml -f compose.camera.yaml up -d development
+docker compose -f compose.windows.yaml -f compose.camera.yaml exec development embr-local-sim launch --lepton
+```
+
+`VIDEO_GID` is the numeric group that owns the device node. Windows first
+attaches the camera to the Docker Desktop VM with `usbipd`, then reads the
+group with `docker run --rm --device /dev/video0 alpine stat -c '%g' /dev/video0`
+and sets `VIDEO_GID` to that number. macOS uses `compose.macos.yaml` plus the
+overlay only when Docker Desktop has created `/dev/videoN`. One camera can be
+open in one container.
+
+The autonomy container serves the same viewer on host port 43148. Conversion
+details are in `embr_autonomy/simulation/mujoco/docs/lepton.md`.

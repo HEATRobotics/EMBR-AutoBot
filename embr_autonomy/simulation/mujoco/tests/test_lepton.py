@@ -15,13 +15,16 @@ import pytest
 
 from embr_local_sim.lepton import (
     RAD_ENABLE_OFFSET,
+    RAD_GUID_ASCII,
     RAD_TLINEAR_ENABLE_OFFSET,
     RAD_TLINEAR_RESOLUTION_OFFSET,
     LeptonCapture,
     centikelvin_to_celsius,
     column_max_celsius,
+    linux_tlinear_requests,
     normalize_frame,
     rad_control_id,
+    rad_unit_id_from_descriptors,
     tlinear_payload,
     video_plane,
 )
@@ -42,6 +45,16 @@ def test_rad_selectors_and_payload():
     assert rad_control_id(RAD_TLINEAR_RESOLUTION_OFFSET) == 50
     assert rad_control_id(0xC4) == 50
     assert tlinear_payload(1) == b"\x01\x00\x00\x00"
+
+
+def test_linux_rad_requests_use_the_same_selectors():
+    requests = linux_tlinear_requests()
+    assert [selector for selector, _payload in requests] == [5, 50, 49]
+    assert all(payload == b"\x01\x00\x00\x00" for _selector, payload in requests)
+    # bLength, CS_INTERFACE, VC_EXTENSION_UNIT, bUnitID, then the GUID ASCII.
+    blob = bytes([0x1B, 0x24, 0x06, 0x05]) + RAD_GUID_ASCII + b"\x00\x00"
+    assert rad_unit_id_from_descriptors(blob) == 5
+    assert rad_unit_id_from_descriptors(b"no extension unit") is None
 
 
 def test_centikelvin_matches_groupgets_ktoc():

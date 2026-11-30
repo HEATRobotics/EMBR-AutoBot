@@ -56,6 +56,34 @@ def tlinear_payload(value: int) -> bytes:
     return int(value).to_bytes(4, "little", signed=False)
 
 
+# ASCII form of the PureThermal RAD extension GUID, as it appears in the USB descriptor.
+RAD_GUID_ASCII = b"pt1-lep-rad-0000"
+_UVC_SET_CUR = 0x01
+_UVC_GET_CUR = 0x81
+
+
+def linux_tlinear_requests() -> tuple[tuple[int, bytes], ...]:
+    """Selectors and payloads written on Linux before the Y16 stream starts."""
+    payload = tlinear_payload(1)
+    return (
+        (rad_control_id(RAD_ENABLE_OFFSET), payload),
+        (rad_control_id(RAD_TLINEAR_RESOLUTION_OFFSET), payload),
+        (rad_control_id(RAD_TLINEAR_ENABLE_OFFSET), payload),
+    )
+
+
+def rad_unit_id_from_descriptors(blob: bytes) -> int | None:
+    """Return the UVC extension unit id whose GUID is ``pt1-lep-rad-0000``."""
+    start = 0
+    while True:
+        index = blob.find(RAD_GUID_ASCII, start)
+        if index < 0:
+            return None
+        if index >= 4 and blob[index - 3] == 0x24 and blob[index - 2] == 0x06:
+            return int(blob[index - 1])
+        start = index + 1
+
+
 class FrameSource(Protocol):
     def read(self) -> np.ndarray | None: ...
 
@@ -313,17 +341,18 @@ def _select_y16(cv2, cap) -> np.ndarray | None:
 def enable_purethermal_tlinear(index: int) -> str:
     """Ask a PureThermal to emit 0.01 K T-linear samples.
 
-    Windows only, and only before OpenCV opens the camera. The DirectShow
-    capture filter on this host does not expose ``IKsControl``, so the same
-    camera index is opened by its device path, the three RAD controls are
-    written with ``KSP_NODE``, read back, and the handle is closed. A refused
-    control is reported and does not invent a Celsius scale. Other platforms
-    leave the camera as it is.
+    Called before OpenCV opens the camera. Windows writes the RAD controls
+    through the device path. Linux, including every Docker container, writes
+    the same controls through V4L2. A refused control is reported and does
+    not invent a Celsius scale. macOS has no UVC control path here.
     """
-    if sys.platform != "win32":
-        return "Lepton T-linear: not requested (this host is not Windows)"
     try:
-        values = _windows_set_tlinear(int(index))
+        if sys.platform == "win32":
+            values = _windows_set_tlinear(int(index))
+        elif sys.platform.startswith("linux"):
+            values = _linux_set_tlinear(int(index))
+        else:
+            return "Lepton T-linear: not requested (this host has no UVC control path)"
     except Exception as exc:
         return (
             "Lepton T-linear: control failed "
@@ -601,6 +630,61 @@ def _ks_set_tlinear(path: str, rad_guid, topology_guid, node_dev_specific) -> di
         kernel32.CloseHandle(c_void_p(handle))
 
 
+def _linux_set_tlinear(index: int) -> dict[str, int]:
+    import ctypes
+    import fcntl
+    import os
+
+    blob = _video_descriptor_blob(index)
+    unit = rad_unit_id_from_descriptors(blob)
+    if unit is None:
+        raise OSError("RAD extension unit did not appear in the USB descriptors")
+
+    class UvcXuControlQuery(ctypes.Structure):
+        _fields_ = (
+            ("unit", ctypes.c_uint8),
+            ("selector", ctypes.c_uint8),
+            ("query", ctypes.c_uint8),
+            ("size", ctypes.c_uint16),
+            ("data", ctypes.c_void_p),
+        )
+
+    # _IOWR('u', 0x21, struct uvc_xu_control_query)
+    ioctl_code = (3 << 30) | (ctypes.sizeof(UvcXuControlQuery) << 16) | (ord("u") << 8) | 0x21
+    fd = os.open(f"/dev/video{int(index)}", os.O_RDWR)
+    names = ("radiometry", "resolution", "tlinear")
+    try:
+        def transfer(selector: int, query: int, payload: bytes) -> bytes:
+            buf = ctypes.create_string_buffer(payload)
+            request = UvcXuControlQuery()
+            request.unit = unit
+            request.selector = selector
+            request.query = query
+            request.size = len(payload)
+            request.data = ctypes.addressof(buf)
+            fcntl.ioctl(fd, ioctl_code, request, True)
+            return bytes(buf.raw[: len(payload)])
+
+        values = {"node": unit}
+        for name, (selector, payload) in zip(names, linux_tlinear_requests(), strict=True):
+            transfer(selector, _UVC_SET_CUR, payload)
+            read_back = transfer(selector, _UVC_GET_CUR, b"\x00\x00\x00\x00")
+            values[name] = int.from_bytes(read_back[:4], "little")
+        return values
+    finally:
+        os.close(fd)
+
+
+def _video_descriptor_blob(index: int) -> bytes:
+    from pathlib import Path
+
+    root = Path(f"/sys/class/video4linux/video{int(index)}")
+    for path in (root / "device" / "descriptors", root / "device" / ".." / "descriptors"):
+        if path.is_file():
+            return path.read_bytes()
+    raise OSError(f"no USB descriptors for /dev/video{int(index)}")
+
+
 class OpenCvY16:
     """UVC Y16 reader. Requires the optional ``opencv-python`` extra.
 
@@ -622,6 +706,8 @@ class OpenCvY16:
             backends.append((cv2.CAP_DSHOW, "DirectShow"))
             if hasattr(cv2, "CAP_MSMF"):
                 backends.append((cv2.CAP_MSMF, "MediaFoundation"))
+        elif hasattr(cv2, "CAP_V4L2"):
+            backends.append((cv2.CAP_V4L2, "V4L2"))
         else:
             backends.append((cv2.CAP_ANY, "default"))
         last = "no frame"

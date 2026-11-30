@@ -49,6 +49,79 @@ read-back values and the Y16 median. A room in this mode is near raw
 29000–31000, about 17–37 °C. A failed control means the module did not accept
 radiometry. The Y16 stream still starts, and no other Celsius scale is used.
 
+Inside a container the process is Linux, including when the laptop is Windows
+or macOS. The same three controls are written with V4L2 `UVCIOC_CTRL_QUERY`
+on `/dev/videoN`. The extension unit is the one whose USB GUID is
+`pt1-lep-rad-0000`. OpenCV then opens that node with the V4L2 backend. macOS
+has no control path when the program runs outside Docker.
+
+## Run in Docker
+
+The simulator is installed in `/opt/embr-local-sim` in both the Humble
+development image and the Jazzy autonomy image. It is not installed into the
+`rlpy` virtualenv. ROS Humble and ROS Jazzy are unchanged. The container sets
+`EMBR_SIM_HOST=0.0.0.0`, so the browser on the laptop can open the page.
+
+From the repository root, after the image is built:
+
+```bash
+docker compose -f compose.windows.yaml up -d development
+docker compose -f compose.windows.yaml exec development embr-local-sim launch --lepton
+```
+
+macOS uses `compose.macos.yaml`. Linux can use either file. The development
+container publishes host port **43147**. The autonomy container publishes host
+port **43148** (container port 43147) so both containers can run together.
+Open `http://127.0.0.1:43147` for development, or `http://127.0.0.1:43148`
+for autonomy.
+
+The camera is not plugged into the image. Compose V2 has no `--device` or
+`--group-add` flag on `docker compose run`, so the node is declared in
+`compose.camera.yaml` and merged only for a camera run. A container that is
+already running cannot gain the device later. Without that file, the viewer
+still starts and the thermal field stays synthetic.
+
+`LEPTON_DEVICE` is the `/dev/videoN` path the Docker engine can see. It
+defaults to `/dev/video0`. `VIDEO_GID` is required. It is the numeric group
+that owns that node. The group named `video` inside the image is often a
+different number, and OpenCV then fails with permission denied.
+
+Linux, with the PureThermal already plugged in:
+
+```bash
+export LEPTON_DEVICE=/dev/video0
+export VIDEO_GID=$(stat -c '%g' "$LEPTON_DEVICE")
+docker compose -f compose.windows.yaml -f compose.camera.yaml up -d development
+docker compose -f compose.windows.yaml -f compose.camera.yaml exec development embr-local-sim launch --lepton
+```
+
+Autonomy uses the same files plus `--profile autonomy`. macOS swaps in
+`compose.macos.yaml`. One camera can be open in one container, so do not
+attach the overlay to development and autonomy at the same time.
+
+A one-off container uses `run` with the overlay and no device flag:
+
+```bash
+docker compose -f compose.windows.yaml -f compose.camera.yaml run --rm --service-ports development embr-local-sim launch --lepton
+```
+
+Windows: attach the PureThermal to the Docker Desktop VM with `usbipd` first.
+The node then exists inside that VM. Read its group with `docker run`, which
+still accepts `--device`:
+
+```bash
+docker run --rm --device /dev/video0 alpine stat -c '%g' /dev/video0
+```
+
+Set `VIDEO_GID` to that number and add `-f compose.camera.yaml` as on Linux.
+macOS has no guaranteed UVC passthrough. The container still uses the Linux
+V4L2 path. The overlay starts only when Docker Desktop has created
+`/dev/videoN` in its VM.
+
+`--lepton-index` is the `/dev/videoN` index inside the container. The overlay
+uses the same path on both sides, so `/dev/video0` is index 0. For
+`/dev/video1`, set `LEPTON_DEVICE` and pass `--lepton-index 1`.
+
 ## Threads
 
 ```text
@@ -90,7 +163,8 @@ lists `cv2` as optional.
 - Opening the team's PureThermal 3, including the T-linear control write.
   The board was unplugged when that write was added, so the three RAD values
   and the Y16 median were not read back on hardware. Selector 5 / 49 / 50 and
-  the four-byte payload are covered without a camera. Set `LEPTON_DEVICE` to
+  the four-byte payload are covered without a camera. The Linux V4L2 write
+  was not run against a plugged-in board. Set `LEPTON_DEVICE` to
   the camera index and run pytest to attempt one live read.
 - Agreement with a known surface temperature. There is no blackbody log.
 - Which telemetry words this firmware puts in the extra rows. The rows are

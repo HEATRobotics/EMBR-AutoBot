@@ -1,0 +1,21 @@
+# Optional PureThermal attach. Compose V2 cannot pass --device on
+# `docker compose run`, so the node and its group live here.
+#
+# Use this file only when the camera is already visible to the Docker engine
+# as /dev/videoN. A normal `up` without this file still starts, and the
+# thermal view stays synthetic. One camera can be open in one container.
+#
+#   export LEPTON_DEVICE=/dev/video0
+#   export VIDEO_GID=$(stat -c '%g' "$LEPTON_DEVICE")
+#   docker compose -f compose.windows.yaml -f compose.camera.yaml up -d development
+services:
+  development:
+    devices:
+      - ${LEPTON_DEVICE:-/dev/video0}:${LEPTON_DEVICE:-/dev/video0}
+    group_add:
+      - ${VIDEO_GID:?set VIDEO_GID to the video group id}
+  autonomy:
+    devices:
+      - ${LEPTON_DEVICE:-/dev/video0}:${LEPTON_DEVICE:-/dev/video0}
+    group_add:
+      - ${VIDEO_GID:?set VIDEO_GID to the video group id}

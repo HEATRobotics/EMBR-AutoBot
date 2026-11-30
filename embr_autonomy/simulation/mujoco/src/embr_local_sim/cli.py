@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import os
 import sys
 import time
 from pathlib import Path
@@ -31,6 +32,11 @@ SCENES = (
 )
 
 
+def _default_bind_host() -> str:
+    """Browser bind address. Containers set EMBR_SIM_HOST=0.0.0.0."""
+    return os.environ.get("EMBR_SIM_HOST", "127.0.0.1")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="embr-local-sim",
@@ -44,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     launch = sub.add_parser("launch", help="Open the Viser viewer for a scene")
     _add_common(launch)
-    launch.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    launch.add_argument("--host", default=_default_bind_host(), help="Bind address (default: 127.0.0.1, or EMBR_SIM_HOST)")
     launch.add_argument("--port", type=int, default=43147, help="Browser server port (default: 43147)")
     launch.add_argument(
         "--mission",
@@ -57,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         "cad",
         help="Open the converted CAD rover in the grove (not the track proxy)",
     )
-    cad.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    cad.add_argument("--host", default=_default_bind_host(), help="Bind address (default: 127.0.0.1, or EMBR_SIM_HOST)")
     cad.add_argument("--port", type=int, default=43147, help="Browser server port (default: 43147)")
     cad.add_argument("--seed", type=int, default=None, help="Yard seed (default: 1)")
     _add_lepton_flags(cad)
@@ -88,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     motor.add_argument("--headless", action="store_true", help="Check the 12-second replay without a browser")
     motor.add_argument("--out", default=None, help="Directory for headless CSV/JSON evidence")
     motor.add_argument("--write-model", default=None, metavar="PATH", help="Export the motor MJCF and exit")
-    motor.add_argument("--host", default="127.0.0.1", help="Browser bind address (default: localhost)")
+    motor.add_argument("--host", default=_default_bind_host(), help="Browser bind address (default: 127.0.0.1, or EMBR_SIM_HOST)")
     motor.add_argument("--port", type=int, default=43147, help="Browser server port (default: 43147)")
     return parser
 
